@@ -31,7 +31,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @AutoConfigureMockMvc
-public class TenantIsolationIntegrationTest {
+public class TenantIsolationIntegrationTest extends TestcontainersIntegrationSupport {
 
     @Autowired
     private MockMvc mockMvc;
@@ -68,26 +68,48 @@ public class TenantIsolationIntegrationTest {
 
     @AfterEach
     void cleanUp() {
+        RuntimeException cleanupFailure = null;
+
         for (String tenantId : List.of(tenantA, tenantB)) {
-            Set<String> keys = new HashSet<>();
-            ScanOptions options = ScanOptions.scanOptions()
-                    .match("velocache:*" + tenantId + "*")
-                    .count(100)
-                    .build();
-            try (Cursor<String> cursor = redisTemplate.scan(options)) {
-                while (cursor.hasNext()) {
-                    keys.add(cursor.next());
+            try {
+                Set<String> keys = new HashSet<>();
+                ScanOptions options = ScanOptions.scanOptions()
+                        .match("velocache:*" + tenantId + "*")
+                        .count(100)
+                        .build();
+                try (Cursor<String> cursor = redisTemplate.scan(options)) {
+                    while (cursor.hasNext()) {
+                        keys.add(cursor.next());
+                    }
                 }
-            }
-            if (!keys.isEmpty()) {
-                redisTemplate.delete(keys);
+                if (!keys.isEmpty()) {
+                    redisTemplate.delete(keys);
+                }
+            } catch (RuntimeException exception) {
+                cleanupFailure = appendCleanupFailure(cleanupFailure, exception);
             }
 
-            for (String endpoint : logEndpoints) {
-                List<TrafficLog> rows = trafficLogRepository.findByTenantIdAndEndpoint(tenantId, endpoint);
-                trafficLogRepository.deleteAll(rows);
+            try {
+                for (String endpoint : logEndpoints) {
+                    List<TrafficLog> rows = trafficLogRepository.findByTenantIdAndEndpoint(tenantId, endpoint);
+                    trafficLogRepository.deleteAll(rows);
+                }
+            } catch (RuntimeException exception) {
+                cleanupFailure = appendCleanupFailure(cleanupFailure, exception);
             }
         }
+
+        if (cleanupFailure != null) {
+            throw new IllegalStateException("Failed to clean up one or more tenant test resources", cleanupFailure);
+        }
+    }
+
+    private RuntimeException appendCleanupFailure(RuntimeException firstFailure, RuntimeException nextFailure) {
+        if (firstFailure == null) {
+            return nextFailure;
+        }
+        firstFailure.addSuppressed(nextFailure);
+        return firstFailure;
     }
 
     @Test
