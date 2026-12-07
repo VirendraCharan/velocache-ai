@@ -1,30 +1,8 @@
 import pandas as pd
 import numpy as np
-import matplotlib.pyplot as plt
 import os
 import glob
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-
-minutes = 100
-base_traffic = 20
-spike_interval = 20
-spike_height = 50
-
-request_counts = []
-for minute in range (minutes):
-    value = base_traffic + np.random.randint(-3,3)
-    if minute % spike_interval < 3:
-        value += spike_height
-    request_counts.append(value)
-
-df = pd.DataFrame({
-    "minute": range(minutes),
-    "request_count": request_counts
-})
-
-df.to_csv(os.path.join(SCRIPT_DIR, "traffic_data.csv"), index=False)
-
-
 
 from sklearn.linear_model import LinearRegression
 
@@ -84,6 +62,7 @@ def run_forecast(csv_path, endpoint_name, tenant_id=None, output_path=None):
     else:
         baseline = df["request_count"].tail(15).mean()
         spike_minute = find_next_rush(df)
+        method = "rhythm" if spike_minute is not None else None
 
         if spike_minute is None:
             future_minutes, predictions = forecast_next(df)
@@ -91,6 +70,7 @@ def run_forecast(csv_path, endpoint_name, tenant_id=None, output_path=None):
             for minute, pred in zip(future_minutes, predictions):
                 if pred > spike_threshold:
                     spike_minute = int(minute)
+                    method = "trend"
                     break
 
         spike_at = None
@@ -102,7 +82,8 @@ def run_forecast(csv_path, endpoint_name, tenant_id=None, output_path=None):
             "tenant_id": tenant_id,
             "endpoint": endpoint_name,
             "predicted_spike_at": spike_at,
-            "confidence": "high" if spike_minute is not None else "none",
+            "confidence": "high" if method == "rhythm" else "low" if method == "trend" else "none",
+            "method": method if method is not None else "none",
             "current_baseline": round(baseline, 1),
             "generated_at": datetime.now().isoformat()
         }
@@ -111,10 +92,6 @@ def run_forecast(csv_path, endpoint_name, tenant_id=None, output_path=None):
         json.dump(result, f, indent=2)
 
     return result
-
-test_df = df[df["minute"] <= 22]  # cuts data off right after the minute-20 spike starts
-test_df.to_csv(os.path.join(SCRIPT_DIR, "test_data.csv"), index=False)
-print(run_forecast(os.path.join(SCRIPT_DIR, "test_data.csv"), "/traffic"))
 
 def run_all_exports():
     pattern = os.path.join(SCRIPT_DIR, "*__*-export.csv")
@@ -130,8 +107,3 @@ def run_all_exports():
 
 if __name__ == "__main__":
     run_all_exports()
-plt.plot(df["minute"], df["request_count"])
-plt.xlabel("Minute")
-plt.ylabel("Request Count")
-plt.title("Synthetic VeloCache Traffic")
-plt.savefig("traffic_plot.png")
